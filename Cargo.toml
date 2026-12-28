@@ -1,0 +1,13 @@
+[package]
+name = "typeql-lsp"
+version = "0.1.0"
+edition = "2024"
+description = "Language Server Protocol server for TypeDB TypeQL"
+license = "Apache-2.0"
+
+[dependencies]
+lsp-server = "0.7"
+lsp-types = "0.95"
+regex = "1"
+serde_json = "1"
+typeql = "3.15.0"

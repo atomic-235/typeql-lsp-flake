@@ -5,28 +5,13 @@ use lsp_types::{
     Hover, HoverContents, Location, MarkupContent, MarkupKind, Position, Range, SymbolKind,
 };
 use regex::Regex;
-use typeql::common::{Span, error::TypeQLError};
+use typeql::common::error::TypeQLError;
+use typeql::common::token::{Annotation as AnnotationToken, ValueType};
+use typeql::common::Span;
 use typeql::query::QueryStructure;
 use typeql::schema::definable::Definable;
 use typeql::schema::definable::type_::CapabilityBase;
 use typeql::{Annotation, Query, TypeRef, TypeRefAny};
-
-const KEYWORDS: &[&str] = &[
-    "with", "given", "match", "fetch", "update", "define", "undefine", "redefine", "insert", "put",
-    "delete", "end", "entity", "relation", "attribute", "role", "asc", "desc", "struct", "fun",
-    "return", "alias", "sub", "owns", "as", "plays", "relates", "iid", "isa", "links", "has", "is",
-    "or", "not", "try", "in", "true", "false", "of", "from", "first", "last",
-];
-
-const ANNOTATIONS: &[&str] = &[
-    "abstract", "card", "cascade", "distinct", "doc", "independent", "key", "meta", "range", "regex",
-    "subkey", "unique", "values",
-];
-
-const VALUE_TYPES: &[&str] = &[
-    "boolean", "date", "datetime", "datetime-tz", "decimal", "double", "duration", "integer", "long",
-    "string",
-];
 
 struct LabelDef {
     name: String,
@@ -447,13 +432,15 @@ pub fn completions(text: &str) -> Vec<CompletionItem> {
             });
         }
     };
-    for kw in KEYWORDS {
+    let mut keywords: Vec<&str> = typeql::generate_reserved_keywords_lookup().into_iter().collect();
+    keywords.sort_unstable();
+    for kw in keywords {
         push(kw, CompletionItemKind::KEYWORD, "TypeQL keyword");
     }
-    for ann in ANNOTATIONS {
+    for ann in AnnotationToken::NAMES {
         push(&format!("@{ann}"), CompletionItemKind::PROPERTY, "TypeQL annotation");
     }
-    for ty in VALUE_TYPES {
+    for ty in ValueType::NAMES {
         push(ty, CompletionItemKind::TYPE_PARAMETER, "TypeQL value type");
     }
     items

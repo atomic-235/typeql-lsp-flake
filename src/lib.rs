@@ -6,9 +6,10 @@ use lsp_types::{
 };
 use regex::Regex;
 use typeql::common::{Span, error::TypeQLError};
-use typeql::schema::definable::Definable;
 use typeql::query::QueryStructure;
-use typeql::{Annotation, Query};
+use typeql::schema::definable::Definable;
+use typeql::schema::definable::type_::CapabilityBase;
+use typeql::{Annotation, Query, TypeRef, TypeRefAny};
 
 const KEYWORDS: &[&str] = &[
     "with", "given", "match", "fetch", "update", "define", "undefine", "redefine", "insert", "put",
@@ -142,6 +143,32 @@ fn span_to_range(text: &str, span: Span) -> Range {
     range_for_offset(text, start, end)
 }
 
+fn type_ref_any_label(reference: &TypeRefAny) -> Option<&typeql::Label> {
+    let inner = match reference {
+        TypeRefAny::Type(inner) => inner,
+        TypeRefAny::List(list) => &list.inner,
+    };
+    match inner {
+        TypeRef::Label(label) => Some(label),
+        TypeRef::Scoped(scoped) => Some(&scoped.name),
+        TypeRef::Variable(_) => None,
+    }
+}
+
+fn push_label(
+    text: &str,
+    out: &mut Vec<LabelDef>,
+    name: String,
+    span: Option<Span>,
+    kind: &'static str,
+    doc: Option<String>,
+) {
+    let Some(span) = span else { return };
+    let range = span_to_range(text, span);
+    let snippet = line_text(text, range.start.line).trim().to_string();
+    out.push(LabelDef { name, kind, range, snippet, doc });
+}
+
 fn labels_from_query(text: &str, query: &Query, out: &mut Vec<LabelDef>) {
     let QueryStructure::Schema(schema) = &query.structure else {
         return;
@@ -152,49 +179,65 @@ fn labels_from_query(text: &str, query: &Query, out: &mut Vec<LabelDef>) {
         typeql::query::schema::SchemaQuery::Undefine(_) => return,
     };
     for definable in definables {
-        let (name, ident_span, kind, doc) = match definable {
+        match definable {
             Definable::TypeDeclaration(type_) => {
                 let span = type_.label.span.or(type_.label.ident.span);
                 let kind = type_.kind.map(|k| k.as_str()).unwrap_or("type");
-                (
+                push_label(
+                    text,
+                    out,
                     type_.label.ident.as_str_unchecked().to_string(),
                     span,
                     kind,
                     doc_from_annotations(&type_.annotations),
-                )
+                );
+                for capability in &type_.capabilities {
+                    if let CapabilityBase::Relates(relates) = &capability.base {
+                        if let Some(label) = type_ref_any_label(&relates.related) {
+                            push_label(
+                                text,
+                                out,
+                                label.ident.as_str_unchecked().to_string(),
+                                label.span.or(label.ident.span),
+                                "role",
+                                doc_from_annotations(&capability.annotations),
+                            );
+                        }
+                    }
+                }
             }
             Definable::Function(function) => {
                 let span = function.signature.ident.span.or(function.signature.span).or(function.span);
-                (
+                push_label(
+                    text,
+                    out,
                     function.signature.ident.as_str_unchecked().to_string(),
                     span,
                     "fun",
                     doc_from_annotations(&function.annotations),
-                )
+                );
             }
             Definable::Struct(struct_) => {
                 let span = struct_.ident.span.or(struct_.span);
-                (
+                push_label(
+                    text,
+                    out,
                     struct_.ident.as_str_unchecked().to_string(),
                     span,
                     "struct",
                     doc_from_annotations(&struct_.annotations),
-                )
+                );
             }
             Definable::TypeRename(rename) => {
                 let span = rename.to.span.or(rename.to.ident.span).or(rename.span);
                 let kind = rename.kind.map(|k| k.as_str()).unwrap_or("type");
-                (rename.to.ident.as_str_unchecked().to_string(), span, kind, None)
+                push_label(text, out, rename.to.ident.as_str_unchecked().to_string(), span, kind, None);
             }
             Definable::RoleTypeRename(rename) => {
                 let span = rename.to.span.or(rename.to.ident.span).or(rename.span);
-                (rename.to.ident.as_str_unchecked().to_string(), span, "role", None)
+                push_label(text, out, rename.to.ident.as_str_unchecked().to_string(), span, "role", None);
             }
-        };
-        let Some(span) = ident_span else { continue };
-        let range = span_to_range(text, span);
-        let snippet = line_text(text, range.start.line).trim().to_string();
-        out.push(LabelDef { name, kind, range, snippet, doc });
+        }
     }
 }
 
@@ -427,12 +470,6 @@ pub fn hover(text: &str, line: u32, character: u32) -> Option<Hover> {
             value.push_str(&format!("\n\n```typeql\n{}\n```", def.snippet));
         }
         value
-    } else if let Some(ann) = word.strip_prefix('@').filter(|a| ANNOTATIONS.contains(a)) {
-        format!("**@{}** — TypeQL annotation", ann)
-    } else if KEYWORDS.contains(&word.as_str()) {
-        format!("**{}** — TypeQL keyword", word)
-    } else if VALUE_TYPES.contains(&word.as_str()) {
-        format!("**{}** — TypeQL value type", word)
     } else {
         return None;
     };

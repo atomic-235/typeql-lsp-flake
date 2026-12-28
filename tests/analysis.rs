@@ -99,3 +99,26 @@ fn comments_are_not_symbols() {
     let syms = document_symbols("# entity fake\n");
     assert!(syms.is_empty());
 }
+
+const ROLE_SCHEMA: &str = "define\n  relation employment @doc(\"An employment relation.\"),\n    relates employee @doc(\"The employee role.\"),\n    relates employer;";
+
+#[test]
+fn keywords_do_not_get_hover() {
+    assert!(hover("define entity person;", 0, 2).is_none());
+}
+
+#[test]
+fn roles_are_symbols_with_docs() {
+    let syms = document_symbols(ROLE_SCHEMA);
+    let names: Vec<&str> = syms.iter().map(|s| s.name.as_str()).collect();
+    assert!(names.contains(&"employment"));
+    assert!(names.contains(&"employee"));
+    assert!(names.contains(&"employer"), "{names:?}");
+
+    let h = hover(ROLE_SCHEMA, 2, 14).expect("role hover");
+    let value = match h.contents {
+        lsp_types::HoverContents::Markup(m) => m.value,
+        _ => panic!("expected markup"),
+    };
+    assert!(value.contains("The employee role."), "{value}");
+}
